@@ -109,6 +109,18 @@ def key_facts(result: QueryResult) -> list[str]:
     return facts
 
 
+def _summary_ok(summary: str, vp: ValidatedPlan, result: QueryResult, question: str) -> bool:
+    """Every number is backed by the result, and the language matches the question."""
+    # Numbers the summary may mention besides the table (never topic row numbers).
+    shown = [v for f, v in zip(vp.plan.filters, vp.filter_values, strict=True) if f.op != "about"]
+    extra: list[Any] = [vp.plan.limit, *shown]
+    if vp.date_range:
+        extra += [vp.date_range.start.isoformat(), vp.date_range.last_day.isoformat()]
+    return summary_is_grounded(summary, result, question, extra) and language_matches(
+        summary, question
+    )
+
+
 def _summarize(
     llm: LLMProvider, question: str, vp: ValidatedPlan, result: QueryResult, description: str
 ) -> tuple[str, Literal["llm", "template"], list[LLMCall]]:
@@ -216,10 +228,19 @@ def answer_question(
     stage("summarizing")
     source: Literal["llm", "template"]
     calls: list[LLMCall]
-    if remembered is not None and reused is not None and remembered.rows == result.rows:
-        # Same plan, same numbers: the earlier summary still holds. No model call at all.
+    if (
+        remembered is not None
+        and reused is not None
+        and remembered.rows == result.rows
+        and remembered.summary
+        and _summary_ok(remembered.summary, vp, result, question)
+    ):
+        # Same plan, same numbers, still grounded and right language: reuse, no model call.
         source = "llm" if remembered.summary_source == "llm" else "template"
         summary, calls = remembered.summary, []
+    elif remembered is not None and reused is not None and remembered.rows == result.rows:
+        # The stored summary no longer passes the checks: write a fresh code summary.
+        summary, source, calls = fallback_summary(vp, result), "template", []
     else:
         summary, source, calls = _summarize(summarizer or llm, question, vp, result, description)
     return Answer(

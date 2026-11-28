@@ -307,11 +307,16 @@ _RTL_SCRIPT = re.compile(r"[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]")
 
 
 def language_matches(summary: str, question: str) -> bool:
-    """A question with no Arabic/Urdu script must be answered without it. (An Arabic or
-    Urdu question may be answered in that script.)"""
+    """A question with no Arabic/Urdu script must not be answered mostly in that script.
+    A few RTL characters (e.g. an Arabic place name inside English prose) are fine; a
+    reply that is largely RTL is not."""
     if _RTL_SCRIPT.search(question):
+        return True  # an Arabic/Urdu question may be answered in that script
+    letters = [c for c in summary if c.isalpha()]
+    if not letters:
         return True
-    return not _RTL_SCRIPT.search(summary)
+    rtl = sum(bool(_RTL_SCRIPT.match(c)) for c in letters)
+    return rtl / len(letters) < 0.5
 
 
 def summary_is_grounded(summary: str, result: QueryResult, question: str, extra: list[Any]) -> bool:

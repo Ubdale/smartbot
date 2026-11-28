@@ -33,13 +33,16 @@ OVERVIEW = re.compile(
 
 
 def spread(passages: list[Passage], k: int) -> list[Passage]:
-    """Passages from across the whole document: the start, then evenly spaced."""
-    if len(passages) <= k:
+    """`k` passages evenly spaced across the document (always including the first)."""
+    n = len(passages)
+    if k <= 0:
+        return []
+    if n <= k:
         return passages
-    head = passages[:3]
-    rest = passages[3:]
-    step = len(rest) / (k - len(head))
-    return head + [rest[int(i * step)] for i in range(k - len(head))]
+    if k == 1:
+        return passages[:1]
+    idx = sorted({round(i * (n - 1) / (k - 1)) for i in range(k)})
+    return [passages[i] for i in idx]
 
 
 Status = Literal["answered", "failed"]

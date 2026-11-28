@@ -394,7 +394,8 @@ def run_ask(
 SHEETS_REQUEST = re.compile(
     r"\b(how\s+many|number\s+of|count\s+of|what|which|list|show|name|all)\b"
     r"[\w\s]{0,24}?\b(sheets?|tabs?|worksheets?)\b"
-    r"\s*(\?|$|are\s+there|exist|in\s+(this|the)|of\s+(this|the)|does\s+(this|it|the))",
+    r"\s*(\?|$|are\s+(there|in|present)|exist|in\s+(this|the)|of\s+(this|the)"
+    r"|does\b|this\s+(file|workbook|book|excel|spreadsheet))",
     re.I,
 )
 

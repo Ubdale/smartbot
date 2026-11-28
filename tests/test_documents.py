@@ -310,3 +310,29 @@ def test_specific_question_retrieves_only_a_slice_not_the_whole_document(
     # Only a handful of passages are read, not the whole (20+ chunk) document.
     assert 1 <= len(sources) <= 10
     assert any("annual leave" in s["text"].lower() for s in sources)
+
+
+def test_zero_hit_retrieval_does_not_crash(app: FastAPI, client: TestClient, acct: Account) -> None:
+    # A 4-5 chunk document with a question sharing no keywords must not crash (was a
+    # ZeroDivisionError in spread()); it samples a few passages and answers.
+    sections = [
+        f"Chapter {i}. " + f"This part only discusses subject number {i}. " * 40 for i in range(5)
+    ]
+    doc = upload(client, acct, "manual.docx", docx_bytes(sections)).json()["id"]
+    app.dependency_overrides[get_llm] = lambda: reply_for(
+        {"found": False, "answer": "", "sources": []}
+    )
+    reply = ask(client, acct, "what is the quarterly dividend policy xyz?", dataset_id=doc)["reply"]
+    assert reply["status"] in ("answered", "failed")  # responded, did not 500
+    assert reply["answer"] is None or len(reply["answer"]["sources"]) <= 3
+
+
+def test_spread_never_divides_by_zero() -> None:
+    from app.documents.answer import spread
+    from app.documents.ingest import Passage
+
+    for n in range(1, 10):
+        ps = [Passage(i, None, f"t{i}") for i in range(n)]
+        for k in range(1, 9):
+            out = spread(ps, k)
+            assert len(out) == min(n, k)

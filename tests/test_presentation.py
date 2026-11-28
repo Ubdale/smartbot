@@ -182,3 +182,20 @@ def test_language_match_blocks_wrong_script() -> None:
     assert not language_matches("الإجمالي 500", "total sales by region")
     assert language_matches("Total is 500.", "total sales by region")
     assert language_matches("الإجمالي 500", "إجمالي المبيعات")
+
+
+def test_summarize_enforces_language_and_grounding() -> None:
+    # Production wiring: _summarize must fall back when the model replies in the wrong
+    # language or with an invented number — not just the helper in isolation.
+    from app.query.answer import _summarize
+    from tests.fakes import FakeLLM
+
+    r = result([["North", 150.0], ["South", 450.0]], ["region"])
+    v = vp(metric="sum", metric_column="revenue", group_by=["region"])
+    urdu = FakeLLM(summary="شمال 350 کماتا ہے")  # Urdu reply
+    _t1, source, _ = _summarize(urdu, "revenue by region", v, r, "Total revenue by region")
+    assert source == "template"  # wrong language -> code-written summary
+
+    invented = FakeLLM(summary="North made 7 in revenue.")
+    _t2, source, _ = _summarize(invented, "revenue by region", v, r, "x")
+    assert source == "template"  # invented number -> fallback
