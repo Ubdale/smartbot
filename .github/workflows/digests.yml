@@ -9,7 +9,7 @@ name: Send digests
 
 on:
   schedule:
-    - cron: "3 * * * *" # every hour, a few minutes past
+    - cron: "3,33 * * * *" # twice an hour, so minute-level schedules fire within ~30 min
   workflow_dispatch: {}
 
 permissions: {}
