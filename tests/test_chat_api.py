@@ -192,6 +192,36 @@ def test_clarification(app: FastAPI, client: TestClient, acct: Account, dataset_
     assert reply["answer"] is None
 
 
+def test_model_clarification_does_not_publish_an_uncomputed_total(
+    app: FastAPI, client: TestClient, acct: Account, dataset_id: str
+) -> None:
+    message = "Revenue was 9,999,999. Should I group it by region?"
+    use_llm(app, FakeLLM([{"clarification_needed": message}]))
+
+    reply = ask(client, acct, "How big were sales?", dataset_id=dataset_id).json()["reply"]
+
+    assert "9,999,999" not in reply["content"]
+
+
+def test_sheet_sales_question_is_routed_to_the_table_planner(
+    app: FastAPI, client: TestClient, acct: Account
+) -> None:
+    upload = client.post(
+        "/datasets",
+        headers=acct.headers,
+        files={"file": ("inventory.csv", b"product,sheets_sold\nPaper,4\nVinyl,8\n")},
+    )
+    assert upload.status_code == 201, upload.text
+    plan = {"metric": "sum", "metric_column": "sheets_sold"}
+    llm = use_llm(app, FakeLLM([plan], summary="12 sheets sold."))
+
+    response = ask(client, acct, "How many sheets were sold?", dataset_id=upload.json()["id"])
+
+    assert response.status_code == 200, response.text
+    assert len(llm.plan_calls) == 1, response.json()["reply"]["content"]
+    assert response.json()["reply"]["answer"]["table"]["rows"] == [[12]]
+
+
 def test_no_rows_gets_template_summary_without_llm(
     app: FastAPI, client: TestClient, acct: Account, dataset_id: str
 ) -> None:
@@ -807,3 +837,26 @@ def test_sql_without_a_computed_query_explains(
     reply = ask(client, acct, "make sql query for it", conversation_id=conv).json()["reply"]
     assert reply["answer"] is None
     assert "SQL" in reply["content"]
+
+
+def test_sheets_word_in_a_data_question_is_not_hijacked(
+    app: FastAPI, client: TestClient, acct: Account, dataset_id: str
+) -> None:
+    # "how many sheets were sold" must reach the planner, not the workbook-sheets intent.
+    from app.api.chat import SHEETS_REQUEST
+
+    assert not SHEETS_REQUEST.search("how many sheets were sold")
+    assert not SHEETS_REQUEST.search("sheets sold by region")
+    assert SHEETS_REQUEST.search("how many sheets are there")
+    assert SHEETS_REQUEST.search("list the sheets")
+
+
+def test_clarification_cannot_assert_invented_numbers(
+    app: FastAPI, client: TestClient, acct: Account, dataset_id: str
+) -> None:
+    clar = {"clarification_needed": "Revenue was 9,999,999. Should I group it by region?"}
+    use_llm(app, FakeLLM([clar], summary=""))
+    reply = ask(client, acct, "revenue", dataset_id=dataset_id).json()["reply"]
+    assert reply["status"] == "clarification"
+    assert "9,999,999" not in reply["content"]  # the invented number is scrubbed
+    assert "more detail" in reply["content"]

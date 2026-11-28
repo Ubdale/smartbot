@@ -54,6 +54,12 @@ def test_ungrounded_summaries_fail(summary: str) -> None:
     assert not summary_is_grounded(summary, r, "revenue by region", extra=[])
 
 
+def test_small_numbers_cannot_be_invented_in_revenue_summary() -> None:
+    r = result(REGION_ROWS, ["region"])
+
+    assert not summary_is_grounded("North made 7 in revenue.", r, "revenue by region", extra=[])
+
+
 def test_percent_of_fraction_is_allowed() -> None:
     r = result([["0.15", 120]], ["discount"], "count")
     r.rows = [[0.15, 120]]
@@ -148,3 +154,31 @@ def test_no_chart_when_values_are_all_empty() -> None:
     empty = result([["1", None], ["10", None], ["11", None]], ["column_2"])
     plan = vp(metric="sum", metric_column="revenue", group_by=["region"], chart="bar")
     assert choose_chart(plan, empty) is None
+
+
+def test_grounding_rejects_invented_small_numbers() -> None:
+    r = result([["North", 150.0], ["South", 450.0]], ["region"])
+    v = vp(metric="sum", metric_column="revenue", group_by=["region"])
+    # 7 is not a value in the result and not in the question -> rejected.
+    assert not summary_is_grounded("North made 7 in revenue.", r, "revenue by region", [])
+    assert summary_is_grounded("North made 150 in revenue.", r, "revenue by region", [])
+    # The number of groups is still allowed ("across 2 regions").
+    assert summary_is_grounded("Across 2 regions, South leads with 450.", r, "x", [])
+    del v
+
+
+def test_document_grounding_ignores_the_questions_numbers() -> None:
+    from app.query.presentation import text_is_grounded
+
+    src = ["The budget is 1200 credits."]
+    # 900 is only in the question -> the answer may not assert it.
+    assert not text_is_grounded("The budget is 900 credits [1].", src, "is the budget 900?")
+    assert text_is_grounded("The budget is 1200 credits [1].", src, "is the budget 900?")
+
+
+def test_language_match_blocks_wrong_script() -> None:
+    from app.query.presentation import language_matches
+
+    assert not language_matches("الإجمالي 500", "total sales by region")
+    assert language_matches("Total is 500.", "total sales by region")
+    assert language_matches("الإجمالي 500", "إجمالي المبيعات")

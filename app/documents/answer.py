@@ -121,9 +121,9 @@ def answer_document_question(
         query = " ".join([previous_q, previous_a if vague else "", question])
         found = find_passages(query, passages, TOP_K * (2 if vague else 1), embedder, parquet)
         if not found:
-            # No keyword overlap (different wording): a few passages from across the
-            # document, not all of it. The model still says so if the answer isn't there.
-            found = spread(passages, min(TOP_K, len(passages)))
+            # No keyword/meaning overlap: a small sample from across the document, never
+            # the whole file. The model still says so if the answer isn't in them.
+            found = spread(passages, min(3, len(passages)))
 
     stage("reading")
     numbered = [(i, p.page, p.text) for i, p in enumerate(found, start=1)]

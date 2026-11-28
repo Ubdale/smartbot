@@ -23,6 +23,8 @@ from app.query.presentation import (
     describe_plan,
     fallback_summary,
     fmt_value,
+    language_matches,
+    numbers_in_text,
     summary_is_grounded,
 )
 from app.query.retrieval import apply_retrieval, value_hints
@@ -121,9 +123,13 @@ def _summarize(
     extra: list[Any] = [vp.plan.limit, *shown]
     if vp.date_range:
         extra += [vp.date_range.start.isoformat(), vp.date_range.last_day.isoformat()]
-    if text and summary_is_grounded(text, result, question, extra):
+    if (
+        text
+        and summary_is_grounded(text, result, question, extra)
+        and language_matches(text, question)
+    ):
         return text, "llm", [call]
-    # The model mentioned a number we didn't compute: never show it.
+    # A number we didn't compute, or the wrong language: use the code-written summary.
     return fallback_summary(vp, result), "template", [call]
 
 
@@ -173,7 +179,13 @@ def answer_question(
             notes=notes,
         )
     if outcome.clarification:
-        return Answer("clarification", outcome.clarification, calls=outcome.calls)
+        clar = outcome.clarification
+        # A clarifying question asks for input; it must not assert computed numbers that
+        # weren't in the user's question (no query has run yet).
+        asked = {round(n, 4) for n, _ in numbers_in_text(question)}
+        if any(round(n, 4) not in asked for n, _ in numbers_in_text(clar)):
+            clar = "Could you add a little more detail about what you'd like me to compute?"
+        return Answer("clarification", clar, calls=outcome.calls)
     if outcome.validated is None:
         return Answer("failed", outcome.failure or "Please rephrase.", calls=outcome.calls)
 

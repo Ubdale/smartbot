@@ -42,7 +42,8 @@ def test_pin_and_view_dashboard(app: FastAPI, client: TestClient) -> None:
     def ask(q: str, **ids: str) -> dict[str, Any]:
         r = client.post("/chat/ask", headers=acct.headers, json={"question": q, **ids})
         assert r.status_code == 200, r.text
-        return r.json()
+        out: dict[str, Any] = r.json()
+        return out
 
     a1 = ask("revenue by region", dataset_id=ds)
     conv = a1["conversation_id"]

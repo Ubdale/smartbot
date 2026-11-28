@@ -84,6 +84,13 @@ def test_text_grounding(answer: str, ok: bool) -> None:
     assert text_is_grounded(answer, POLICY, "leave?") is ok
 
 
+def test_document_question_does_not_substantiate_its_own_amount() -> None:
+    source = "The Cedar pilot has a budget of 1200 credits."
+    question = "Is the Cedar pilot budget 900 credits?"
+
+    assert not text_is_grounded("The budget is 900 credits [1].", [source], question)
+
+
 def test_ingest_and_reload_docx(tmp_path: Path) -> None:
     src = tmp_path / "policy.docx"
     src.write_bytes(docx_bytes(POLICY))

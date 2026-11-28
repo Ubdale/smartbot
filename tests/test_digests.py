@@ -279,12 +279,12 @@ def test_slack_delivery_on_digest_run(app, client, settings, session_factory) ->
 
     import app.digests as digests_mod
 
-    orig = digests_mod.post_slack
+    orig = digests_mod.post_slack  # type: ignore[attr-defined]
 
     def patched(url: str, text: str, **_: object) -> tuple[bool, str | None]:
         return orig(url, text, client=httpx.Client(transport=httpx.MockTransport(handler)))
 
-    digests_mod.post_slack = patched  # type: ignore[assignment]
+    digests_mod.post_slack = patched  # type: ignore[attr-defined,assignment]
     try:
         acct = signup(client, "owner@acme.com", workspace="Acme")
         ds = client.post(
@@ -316,7 +316,7 @@ def test_slack_delivery_on_digest_run(app, client, settings, session_factory) ->
             db.commit()
         assert len(posts) == 1 and "Total revenue" in posts[0]["text"]
     finally:
-        digests_mod.post_slack = orig  # type: ignore[assignment]
+        digests_mod.post_slack = orig  # type: ignore[attr-defined]
 
 
 def test_alert_fires_only_when_condition_met(app, client, settings, session_factory) -> None:  # type: ignore[no-untyped-def]

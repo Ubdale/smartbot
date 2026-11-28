@@ -270,6 +270,11 @@ def _is_rounding_of(n: float, a: float) -> bool:
     return any(math.isclose(n, _round_sig(a, sig), rel_tol=1e-9) for sig in range(2, 16))
 
 
+def numbers_in_text(text: str) -> list[tuple[float, bool]]:
+    """Public wrapper: the numbers in a string, each with a percent flag."""
+    return _numbers_in(text)
+
+
 def _allowed_numbers(
     result: QueryResult, question: str, extra: list[Any]
 ) -> tuple[list[float], set[str]]:
@@ -293,8 +298,20 @@ def _allowed_numbers(
     for v in extra:
         add(v)
     nums.extend(n for n, _ in _numbers_in(question))
-    nums.extend(float(i) for i in range(11))  # "two regions", "top 3", "0 rows"
+    # The number of groups is a legitimate thing to mention ("across 4 regions").
+    nums.append(float(len({tuple(r[:-1]) for r in result.rows})))
     return nums, dates
+
+
+_RTL_SCRIPT = re.compile(r"[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]")
+
+
+def language_matches(summary: str, question: str) -> bool:
+    """A question with no Arabic/Urdu script must be answered without it. (An Arabic or
+    Urdu question may be answered in that script.)"""
+    if _RTL_SCRIPT.search(question):
+        return True
+    return not _RTL_SCRIPT.search(summary)
 
 
 def summary_is_grounded(summary: str, result: QueryResult, question: str, extra: list[Any]) -> bool:
@@ -310,13 +327,15 @@ def summary_is_grounded(summary: str, result: QueryResult, question: str, extra:
     return True
 
 
-def text_is_grounded(answer: str, sources: list[str], question: str) -> bool:
-    """Document answers: every number and date must come from the cited passages."""
+def text_is_grounded(answer: str, sources: list[str], _question: str = "") -> bool:
+    """Document answers: every number and date must come from the cited passages.
+    The question's own numbers are NOT trusted ("is the budget 900?" must not license
+    "the budget is 900" unless a passage says so)."""
     # Citation markers like [1] aren't claims. Every other number must be in the sources:
     # no free small numbers here, since "6 months" vs "3 months" is exactly the kind of
     # mistake that matters in a document.
     answer = re.sub(r"\[\d+\]", " ", answer)
-    allowed = [n for text in [*sources, question] for n, _ in _numbers_in(text)]
+    allowed = [n for text in sources for n, _ in _numbers_in(text)]
     allowed_dates = {d for text in sources for d in _ISO_DATE.findall(text)}
     for d in _ISO_DATE.findall(answer):
         if d not in allowed_dates:
