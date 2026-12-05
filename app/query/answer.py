@@ -130,16 +130,7 @@ def _summarize(
         text, call = llm.summarize(question, description, table_text(result))
     except LLMUnavailableError:
         return fallback_summary(vp, result), "template", []
-    # Numbers the summary may mention besides the table (never topic row numbers).
-    shown = [v for f, v in zip(vp.plan.filters, vp.filter_values, strict=True) if f.op != "about"]
-    extra: list[Any] = [vp.plan.limit, *shown]
-    if vp.date_range:
-        extra += [vp.date_range.start.isoformat(), vp.date_range.last_day.isoformat()]
-    if (
-        text
-        and summary_is_grounded(text, result, question, extra)
-        and language_matches(text, question)
-    ):
+    if text and _summary_ok(text, vp, result, question):
         return text, "llm", [call]
     # A number we didn't compute, or the wrong language: use the code-written summary.
     return fallback_summary(vp, result), "template", [call]

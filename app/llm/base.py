@@ -172,7 +172,7 @@ class LLMProvider(ABC):
             answer = DocAnswer(
                 found=bool(data.get("found")),
                 text=str(data.get("answer", "")).strip(),
-                sources=[int(s) for s in data.get("sources", []) if int(s) in numbers],
+                sources=[s for s in data.get("sources", []) if type(s) is int and s in numbers],
             )
         except (ValueError, TypeError, AttributeError) as exc:
             raise LLMUnavailableError("The model gave an unreadable answer. Try again.") from exc

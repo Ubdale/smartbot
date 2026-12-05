@@ -218,7 +218,9 @@ _MATCHES_SCHEMA = {
 }
 
 
-def _call(llm: LLMProvider, system: str, user: str, schema: dict[str, Any]) -> tuple[Any, LLMCall]:
+def _call(
+    llm: LLMProvider, system: str, user: str, schema: dict[str, Any]
+) -> tuple[dict[str, Any], LLMCall]:
     import time
 
     started = time.perf_counter()
@@ -227,9 +229,10 @@ def _call(llm: LLMProvider, system: str, user: str, schema: dict[str, Any]) -> t
     call = LLMCall("retrieve", llm.name, llm.model, out.prompt_tokens, out.completion_tokens,
                    out.latency_ms or int((time.perf_counter() - started) * 1000), True)  # fmt: skip
     try:
-        return json.loads(out.text), call
+        data = json.loads(out.text)
     except ValueError:
-        return {}, call
+        data = None
+    return (data if isinstance(data, dict) else {}), call
 
 
 def _bm25(query: list[str], texts: list[str]) -> list[float]:
@@ -302,7 +305,10 @@ def match_topic(
         else:
             data, call = _call(llm, EXPAND_SYSTEM, f"Topic: {topic}", _KEYWORDS_SCHEMA)
             calls.append(call)
-            extra = [str(k) for k in data.get("keywords", [])][:12]
+            extra = data.get("keywords")
+            if not isinstance(extra, list) or any(not isinstance(k, str) for k in extra):
+                raise LLMUnavailableError("The model returned invalid topic keywords.")
+            extra = extra[:12]
             query = words + [t for k in extra for t in tokenize(k)]
             scores = _bm25(query, uniques)
             ranked = sorted(range(len(uniques)), key=lambda i: -scores[i])
@@ -313,8 +319,12 @@ def match_topic(
         data, call = _call(llm, VERIFY_SYSTEM, f"Topic: {topic}\n\nTexts:\n{listing}",
                            _MATCHES_SCHEMA)  # fmt: skip
         calls.append(call)
-        picked = {int(n) for n in data.get("matches", []) if isinstance(n, int | float)}
-        chosen = [shortlist[n - 1] for n in sorted(picked) if 1 <= n <= len(shortlist)]
+        matches = data.get("matches")
+        if not isinstance(matches, list) or any(
+            type(n) is not int or not 1 <= n <= len(shortlist) for n in matches
+        ):
+            raise LLMUnavailableError("The model returned invalid topic matches.")
+        chosen = [shortlist[n - 1] for n in sorted(set(matches))]
         method, checked = "ai", len(shortlist)
     except LLMUnavailableError:
         # No model: plain keyword matching on the topic's own words.

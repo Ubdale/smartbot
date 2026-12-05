@@ -839,15 +839,23 @@ def test_sql_without_a_computed_query_explains(
     assert "SQL" in reply["content"]
 
 
-def test_sheets_word_in_a_data_question_is_not_hijacked(
-    app: FastAPI, client: TestClient, acct: Account, dataset_id: str
-) -> None:
+def test_sheets_word_in_a_data_question_is_not_hijacked() -> None:
     # "how many sheets were sold" must reach the planner, not the workbook-sheets intent.
     from app.api.chat import SHEETS_REQUEST
 
     assert not SHEETS_REQUEST.search("how many sheets were sold")
+    assert not SHEETS_REQUEST.search("how many sheets have been sold")
     assert not SHEETS_REQUEST.search("sheets sold by region")
+    assert not SHEETS_REQUEST.search("how many sheets are in stock?")
+    assert not SHEETS_REQUEST.search("how many sheets are there in stock?")
+    assert not SHEETS_REQUEST.search("how many sheets are in the warehouse?")
+    assert not SHEETS_REQUEST.search("how many sheets does the customer have?")
     assert SHEETS_REQUEST.search("how many sheets are there")
+    assert SHEETS_REQUEST.search("how many sheets are in this workbook?")
+    assert SHEETS_REQUEST.search("how many sheets are there in this workbook?")
+    assert SHEETS_REQUEST.search("which tabs does this file have?")
+    assert SHEETS_REQUEST.search("which tabs does this have?")
+    assert SHEETS_REQUEST.search("how many worksheets are present?")
     assert SHEETS_REQUEST.search("list the sheets")
 
 

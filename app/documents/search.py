@@ -7,6 +7,7 @@ mention what the question asks about, and fast for the few thousand passages a
 
 import math
 import re
+import unicodedata
 from collections import Counter
 
 from app.documents.ingest import Passage
@@ -90,8 +91,8 @@ def stem(word: str) -> str:
 
 
 def tokenize(text: str) -> list[str]:
-    words = re.findall(r"[a-z0-9]+(?:[.,][0-9]+)*", text.lower())
-    return [stem(w) for w in words if w not in _STOPWORDS]
+    words = re.findall(r"[^\W_]+(?:[.,]\d+)*", unicodedata.normalize("NFC", text).casefold())
+    return [stem(w) if w.isascii() else w for w in words if w not in _STOPWORDS]
 
 
 def search(question: str, passages: list[Passage], k: int = 5) -> list[Passage]:

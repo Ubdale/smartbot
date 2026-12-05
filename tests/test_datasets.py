@@ -364,6 +364,36 @@ def test_asking_about_sheets_lists_them(app: Any, client: TestClient, acct: Acco
     assert sheet_names == {"Tasks", "People"}
 
 
+def test_workbook_sheet_count_and_inventory_total_use_different_routes(
+    app: Any, client: TestClient, acct: Account
+) -> None:
+    from app.llm.factory import get_llm
+    from tests.fakes import FakeLLM
+
+    content = xlsx_bytes({
+        "Inventory": pd.DataFrame({"Product": ["Paper", "Vinyl"], "sheets_in_stock": [40, 20]}),
+        "Suppliers": pd.DataFrame({"Product": ["Paper"], "Supplier": ["Acme"]}),
+    })  # fmt: skip
+    ds = upload(client, acct, "Inventory.xlsx", content).json()["id"]
+    plan = {"metric": "sum", "metric_column": "sheets_in_stock"}
+    llm = FakeLLM([plan], summary="60 sheets are in stock.")
+    app.dependency_overrides[get_llm] = lambda: llm
+
+    reply = client.post("/chat/ask", headers=acct.headers, json={
+        "question": "How many sheets are in this workbook?", "dataset_id": ds,
+    })  # fmt: skip
+    assert reply.status_code == 200, reply.text
+    assert "2 sheets" in reply.json()["reply"]["content"]
+    assert not llm.plan_calls
+
+    reply = client.post("/chat/ask", headers=acct.headers, json={
+        "question": "How many sheets are in stock?", "dataset_id": ds,
+    })  # fmt: skip
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["reply"]["answer"]["table"]["rows"] == [[60]]
+    assert len(llm.plan_calls) == 1
+
+
 def test_combine_two_sheets_on_a_shared_key(app: Any, client: TestClient, acct: Account) -> None:
     from app.api.deps import get_today
     from app.llm.factory import get_llm

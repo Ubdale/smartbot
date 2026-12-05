@@ -60,10 +60,42 @@ def test_small_numbers_cannot_be_invented_in_revenue_summary() -> None:
     assert not summary_is_grounded("North made 7 in revenue.", r, "revenue by region", extra=[])
 
 
+def test_spelled_out_numbers_are_validated_like_digits() -> None:
+    r = result([["North", 150.0], ["South", 450.0]], ["region"])
+    # Spelled out, a wrong value must still be caught (not just "7").
+    assert not summary_is_grounded("North made seven in revenue.", r, "revenue by region", extra=[])
+    assert not summary_is_grounded(
+        "South made four hundred in revenue.", r, "revenue by region", extra=[]
+    )
+    # ...while a spelled-out real value passes.
+    assert summary_is_grounded(
+        "South made four hundred fifty in revenue.", r, "revenue by region", extra=[]
+    )
+    assert summary_is_grounded(
+        "South made four hundred and fifty in revenue.", r, "revenue by region", extra=[]
+    )
+    # The group count ("two regions") is a legitimate thing to say.
+    assert summary_is_grounded("Revenue across two regions.", r, "revenue by region", extra=[])
+
+
 def test_percent_of_fraction_is_allowed() -> None:
     r = result([["0.15", 120]], ["discount"], "count")
     r.rows = [[0.15, 120]]
     assert summary_is_grounded("120 orders had a 15% discount.", r, "q", extra=[])
+    assert summary_is_grounded("120 orders had a fifteen percent discount.", r, "q", extra=[])
+    assert not summary_is_grounded("120 orders had a five percent discount.", r, "q", extra=[])
+
+
+def test_spelled_out_claims_use_the_full_value() -> None:
+    r = result([["North", 21], ["South", -1_250.5]], ["region"])
+    assert summary_is_grounded(
+        "North made twenty-one. South made minus one thousand two hundred and fifty point five.",
+        r, "revenue by region", extra=[],
+    )  # fmt: skip
+    assert not summary_is_grounded("North made twenty, one region did better.", r, "q", [])
+    assert summary_is_grounded(
+        "North made one point two million in revenue.", result(REGION_ROWS, ["region"]), "q", []
+    )
 
 
 def test_dates_must_come_from_result_or_range() -> None:
@@ -174,6 +206,13 @@ def test_document_grounding_ignores_the_questions_numbers() -> None:
     # 900 is only in the question -> the answer may not assert it.
     assert not text_is_grounded("The budget is 900 credits [1].", src, "is the budget 900?")
     assert text_is_grounded("The budget is 1200 credits [1].", src, "is the budget 900?")
+    assert text_is_grounded("The budget is one thousand two hundred credits [1].", src)
+    assert not text_is_grounded(
+        "The budget is nine hundred credits [1].", src, "Is it nine hundred?"
+    )
+    assert text_is_grounded(
+        "The budget is 1200 credits [1].", ["Budget: one thousand two hundred."]
+    )
 
 
 def test_language_match_blocks_wrong_script() -> None:
@@ -192,10 +231,17 @@ def test_summarize_enforces_language_and_grounding() -> None:
 
     r = result([["North", 150.0], ["South", 450.0]], ["region"])
     v = vp(metric="sum", metric_column="revenue", group_by=["region"])
-    urdu = FakeLLM(summary="شمال 350 کماتا ہے")  # Urdu reply
+    # 150 is a real value, so only the Urdu script can force the fallback here (this
+    # isolates the language check from the grounding check).
+    urdu = FakeLLM(summary="شمال 150 کماتا ہے")  # Urdu reply
     _t1, source, _ = _summarize(urdu, "revenue by region", v, r, "Total revenue by region")
     assert source == "template"  # wrong language -> code-written summary
 
-    invented = FakeLLM(summary="North made 7 in revenue.")
+    invented = FakeLLM(summary="North made seven in revenue.")
     _t2, source, _ = _summarize(invented, "revenue by region", v, r, "x")
     assert source == "template"  # invented number -> fallback
+
+    valid = FakeLLM(summary="North made one hundred and fifty in revenue.")
+    text, source, _ = _summarize(valid, "revenue by region", v, r, "Total revenue by region")
+    assert source == "llm"
+    assert text == "North made one hundred and fifty in revenue."
