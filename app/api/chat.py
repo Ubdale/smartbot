@@ -391,11 +391,13 @@ def run_ask(
 
 
 # "How many sheets", "what sheets are there", "tabs in this file"
+_WORKBOOK = r"(?:this|the)\s+(?:file|workbook|book|excel|spreadsheet)\b"
 SHEETS_REQUEST = re.compile(
     r"\b(how\s+many|number\s+of|count\s+of|what|which|list|show|name|all)\b"
     r"[\w\s]{0,24}?\b(sheets?|tabs?|worksheets?)\b"
-    r"\s*(\?|$|are\s+(there|in|present)|exist|in\s+(this|the)|of\s+(this|the)"
-    r"|does\b|this\s+(file|workbook|book|excel|spreadsheet))",
+    rf"\s*(?:\?|$|(?:are\s+(?:there|present)|exist)\b(?:\s+in\s+{_WORKBOOK})?(?!\s+\w)"
+    rf"|(?:are\s+)?in\s+{_WORKBOOK}|of\s+{_WORKBOOK}"
+    rf"|does\s+(?:(?:it|this)\s+have\b(?!\s+\w)|{_WORKBOOK})|{_WORKBOOK})",
     re.I,
 )
 

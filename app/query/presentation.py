@@ -270,6 +270,82 @@ def _is_rounding_of(n: float, a: float) -> bool:
     return any(math.isclose(n, _round_sig(a, sig), rel_tol=1e-9) for sig in range(2, 16))
 
 
+_ONES = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+}
+_TENS = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+_WORD_SCALE = {"hundred": 100, "thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
+_UNIT_WORDS = "|".join(word for word, value in _ONES.items() if 0 < value < 10)
+_SMALL_WORDS = "|".join(_ONES)
+_TENS_WORDS = "|".join(_TENS)
+_SMALL_NUMBER = rf"(?:(?:{_TENS_WORDS})(?:[-\s]+(?:{_UNIT_WORDS}))?|(?:{_SMALL_WORDS}))"
+_NUMBER_GROUP = (
+    rf"(?:(?:a|{_UNIT_WORDS})\s+hundred(?:\s+(?:and\s+)?{_SMALL_NUMBER})?"
+    rf"|{_SMALL_NUMBER})"
+)
+_LARGE_SCALES = "billion|million|thousand"
+_SCALED_GROUP = rf"(?:{_NUMBER_GROUP}|a)\s+(?:{_LARGE_SCALES})"
+_WORD_NUMBER = re.compile(
+    rf"\b(?:(?P<negative>minus|negative)\s+)?"
+    rf"(?P<integer>{_SCALED_GROUP}(?:\s+(?:and\s+)?{_SCALED_GROUP})*"
+    rf"(?:\s+(?:and\s+)?{_NUMBER_GROUP})?|{_NUMBER_GROUP})\b"
+    rf"(?:\s+point\s+(?P<fraction>(?:zero|{_UNIT_WORDS})(?:\s+(?:zero|{_UNIT_WORDS}))*)\b"
+    rf"(?:\s+(?P<scale>{_LARGE_SCALES}))?)?\b"
+    r"(?P<percent>\s+per\s*cent\b|\s*%)?",
+    re.I,
+)
+
+
+def _numeric_claims(text: str) -> list[tuple[float, bool]]:
+    """Extract digit and English number claims, preserving percentage notation."""
+    claims = _numbers_in(text)
+    for match in _WORD_NUMBER.finditer(text.lower()):
+        total = group = 0
+        for word in match["integer"].replace("-", " ").split():
+            if word == "hundred":
+                group *= 100
+            elif word in _WORD_SCALE:
+                total += group * _WORD_SCALE[word]
+                group = 0
+            else:
+                group += 1 if word == "a" else _ONES.get(word, _TENS.get(word, 0))
+        value = float(total + group)
+        if fraction := match["fraction"]:
+            value += float("0." + "".join(str(_ONES[word]) for word in fraction.split()))
+            if scale := match["scale"]:
+                value *= _WORD_SCALE[scale]
+        claims.append((-value if match["negative"] else value, bool(match["percent"])))
+    return claims
+
+
 def numbers_in_text(text: str) -> list[tuple[float, bool]]:
     """Public wrapper: the numbers in a string, each with a percent flag."""
     return _numbers_in(text)
@@ -290,14 +366,14 @@ def _allowed_numbers(
             for d in _ISO_DATE.findall(v):
                 dates.add(d)
                 nums.extend(float(part) for part in d.split("-"))
-            nums.extend(n for n, _ in _numbers_in(_ISO_DATE.sub(" ", v)))
+            nums.extend(n for n, _ in _numeric_claims(_ISO_DATE.sub(" ", v)))
 
     for row in result.rows:
         for v in row:
             add(v)
     for v in extra:
         add(v)
-    nums.extend(n for n, _ in _numbers_in(question))
+    nums.extend(n for n, _ in _numeric_claims(question))
     # The number of groups is a legitimate thing to mention ("across 4 regions").
     nums.append(float(len({tuple(r[:-1]) for r in result.rows})))
     return nums, dates
@@ -325,7 +401,7 @@ def summary_is_grounded(summary: str, result: QueryResult, question: str, extra:
     for d in _ISO_DATE.findall(summary):
         if d not in allowed_dates:
             return False
-    for n, percent in _numbers_in(_ISO_DATE.sub(" ", summary)):
+    for n, percent in _numeric_claims(_ISO_DATE.sub(" ", summary)):
         candidates = [n, n / 100] if percent else [n]
         if not any(_is_rounding_of(c, a) for c in candidates for a in allowed):
             return False
@@ -340,12 +416,12 @@ def text_is_grounded(answer: str, sources: list[str], _question: str = "") -> bo
     # no free small numbers here, since "6 months" vs "3 months" is exactly the kind of
     # mistake that matters in a document.
     answer = re.sub(r"\[\d+\]", " ", answer)
-    allowed = [n for text in sources for n, _ in _numbers_in(text)]
+    allowed = [n for text in sources for n, _ in _numeric_claims(text)]
     allowed_dates = {d for text in sources for d in _ISO_DATE.findall(text)}
     for d in _ISO_DATE.findall(answer):
         if d not in allowed_dates:
             return False
-    for n, percent in _numbers_in(_ISO_DATE.sub(" ", answer)):
+    for n, percent in _numeric_claims(_ISO_DATE.sub(" ", answer)):
         candidates = [n, n / 100, n * 100] if percent else [n]
         if not any(_is_rounding_of(c, a) for c in candidates for a in allowed):
             return False

@@ -175,6 +175,29 @@ def test_topic_falls_back_to_keywords_without_the_model(
     assert sorted(m.rows) == [0, 3]  # literal "tax" only; "VAT" needs the model
 
 
+@pytest.mark.parametrize("invalid_reply", ["not JSON", "[]", '{"matches": [true, 1.5]}'])
+def test_topic_invalid_model_reply_uses_keywords_and_keeps_duplicate_rows(
+    app: FastAPI, client: TestClient, acct: Account, invalid_reply: str
+) -> None:
+    content = b"Id,Summary\nA,Tax filing failed\nB,VAT return mismatch\nC,Tax filing failed\n"
+    ds = upload(client, acct, "issues.csv", content)
+    plan = {"metric": "count", "filters": [{"column": "Summary", "op": "about", "value": "tax"}]}
+    llm = FakeLLM([plan, invalid_reply])
+    app.dependency_overrides[get_llm] = lambda: llm
+
+    reply = ask(client, acct, "How many issues are about tax?", dataset_id=ds)
+
+    assert reply["answer"]["table"]["rows"] == [[2]]
+    explanation = reply["answer"]["explanation"]
+    assert "by keywords" in explanation["retrieval_notes"][0]
+    assert explanation["topic_rows"]["0"] == [0, 2]
+    response = client.get(f"/chat/messages/{reply['id']}/evidence", headers=acct.headers)
+    assert response.status_code == 200, response.text
+    evidence = response.json()
+    assert evidence["total"] == 2
+    assert {row[evidence["columns"].index("Id")] for row in evidence["rows"]} == {"A", "C"}
+
+
 def test_evidence_for_one_month_of_a_trend(app: FastAPI, client: TestClient, acct: Account) -> None:
     ds = upload(client, acct, "sales_orders.csv", (SAMPLE / "sales_orders.csv").read_bytes())
     plan = {"metric": "count", "time_grain": "month", "date_column": "order_date",

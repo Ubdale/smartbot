@@ -120,9 +120,16 @@ def answer_document_question(
         tiny = sum(len(p.text) for p in passages) <= WHOLE_DOC_CHARS
         found = passages if tiny else spread(passages, OVERVIEW_PASSAGES * (2 if vague else 1))
     else:
-        # Follow-ups ("what about 2024?") search with the previous question/answer too.
-        query = " ".join([previous_q, previous_a if vague else "", question])
-        found = find_passages(query, passages, TOP_K * (2 if vague else 1), embedder, parquet)
+        if vague:
+            # A short follow-up like "what about 2024?" needs the prior topic to find evidence.
+            query = " ".join([previous_q, previous_a, question])
+            found = find_passages(query, passages, TOP_K * 2, embedder, parquet)
+        else:
+            # Prefer the current subject so the prior question can't crowd it out.
+            found = find_passages(question, passages, TOP_K, embedder, parquet)
+            if not found and previous_q:
+                query = f"{previous_q} {question}"
+                found = find_passages(query, passages, TOP_K, embedder, parquet)
         if not found:
             # No keyword/meaning overlap: a small sample from across the document, never
             # the whole file. The model still says so if the answer isn't in them.
@@ -134,7 +141,10 @@ def answer_document_question(
     if not answer.found or not answer.text:
         return DocumentAnswer("failed", NOT_FOUND, found, [], grounded=True, calls=[call])
 
-    cited_texts = [found[n - 1].text for n in answer.sources] or [p.text for p in found]
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", answer.text)}
+    if not cited or cited != set(answer.sources) or not all(1 <= n <= len(found) for n in cited):
+        return DocumentAnswer("answered", UNGROUNDED, found, [], grounded=False, calls=[call])
+    cited_texts = [found[n - 1].text for n in answer.sources]
     if not text_is_grounded(answer.text, cited_texts, question):
         # A number or date in the answer isn't in the passages it cites: don't show it.
         return DocumentAnswer("answered", UNGROUNDED, found, [], grounded=False, calls=[call])

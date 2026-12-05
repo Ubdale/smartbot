@@ -8,10 +8,12 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_today
 from app.learning import parse_definition
 from app.llm.factory import get_llm
+from app.models.chat import Message
 from app.query.executor import clear_cache
 from tests.conftest import Account, signup
 from tests.fakes import FakeLLM
@@ -165,6 +167,7 @@ def test_identical_question_is_answered_without_the_model(
     assert again["answer"]["reused"] is True
     assert again["answer"]["table"] == first["answer"]["table"]  # recomputed, same numbers
     assert again["content"] == "North leads."
+    assert again["answer"]["summary_source"] == "llm"
 
 
 def test_wrong_answers_are_never_reused(
@@ -188,3 +191,39 @@ def test_follow_ups_are_never_reused(
     ask(client, acct, "how many orders?", conversation_id=conv)
     follow = ask(client, acct, "Revenue by region", conversation_id=conv)["reply"]
     assert follow["answer"]["reused"] is False  # context-dependent: asked the model
+
+
+@pytest.mark.parametrize(
+    "legacy_summary", ["North made seven in revenue.", "شمال نے 150 اور جنوب نے 450 کمائے"]
+)
+def test_a_stored_summary_that_fails_validation_is_replaced(
+    app: FastAPI,
+    client: TestClient,
+    acct: Account,
+    session_factory: sessionmaker[Session],
+    legacy_summary: str,
+) -> None:
+    upload = client.post(
+        "/datasets", headers=acct.headers,
+        files={"file": ("sales.csv", b"region,revenue\nNorth,150\nSouth,450\n")},
+    )  # fmt: skip
+    assert upload.status_code == 201, upload.text
+    ds = upload.json()["id"]
+    llm = FakeLLM([BY_REGION], summary="North leads.")
+    app.dependency_overrides[get_llm] = lambda: llm
+    first = ask(client, acct, "Revenue by region", dataset_id=ds)["reply"]
+    calls_after_first = len(llm.calls)
+
+    # Simulate an older stored answer that predates the current validation rules.
+    with session_factory() as db:
+        stored = db.get(Message, first["id"])
+        assert stored is not None
+        stored.content = legacy_summary
+        db.commit()
+
+    again = ask(client, acct, "Revenue by region", dataset_id=ds)["reply"]
+    assert again["answer"]["reused"] is True
+    assert again["answer"]["table"] == first["answer"]["table"]
+    assert len(llm.calls) == calls_after_first
+    assert again["content"] != legacy_summary
+    assert again["answer"]["summary_source"] == "template"

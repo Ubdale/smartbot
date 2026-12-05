@@ -319,12 +319,12 @@ def test_zero_hit_retrieval_does_not_crash(app: FastAPI, client: TestClient, acc
         f"Chapter {i}. " + f"This part only discusses subject number {i}. " * 40 for i in range(5)
     ]
     doc = upload(client, acct, "manual.docx", docx_bytes(sections)).json()["id"]
-    app.dependency_overrides[get_llm] = lambda: reply_for(
-        {"found": False, "answer": "", "sources": []}
-    )
+    llm = reply_for({"found": False, "answer": "", "sources": []})
+    app.dependency_overrides[get_llm] = lambda: llm
     reply = ask(client, acct, "what is the quarterly dividend policy xyz?", dataset_id=doc)["reply"]
-    assert reply["status"] in ("answered", "failed")  # responded, did not 500
-    assert reply["answer"] is None or len(reply["answer"]["sources"]) <= 3
+    assert reply["status"] == "failed" and reply["content"] == NOT_FOUND
+    assert len(reply["answer"]["sources"]) == 3
+    assert len(llm.plan_calls[0][-1].content.split("\n\n[")) == 3
 
 
 def test_spread_never_divides_by_zero() -> None:
@@ -336,3 +336,87 @@ def test_spread_never_divides_by_zero() -> None:
         for k in range(1, 9):
             out = spread(ps, k)
             assert len(out) == min(n, k)
+
+
+@pytest.mark.parametrize(
+    ("question", "passage"),
+    [
+        ("ما هي الإجازة السنوية؟", "مدة الإجازة السنوية للموظفين 24 يوما."),
+        ("تعطیلات کتنی ہیں؟", "سالانہ تعطیلات کی تعداد 24 دن ہے"),
+    ],
+)
+def test_keyword_search_ranks_non_latin_policy_text(question: str, passage: str) -> None:
+    other = Passage(1, 1, "The travel office opens on Tuesdays.")
+    relevant = Passage(2, 2, passage)
+    assert search(question, [other, relevant]) == [relevant]
+
+
+@pytest.mark.parametrize(
+    ("answer", "sources"),
+    [
+        ("Annual leave is 24 days.", []),
+        ("Annual leave is 24 days [999].", [999]),
+        ("Annual leave is 24 days [2].", [1]),
+        ("Annual leave is 24 days [1].", [1.5]),
+    ],
+)
+def test_document_withholds_answers_with_inconsistent_citations(
+    app: FastAPI, client: TestClient, acct: Account, doc_id: str,
+    answer: str, sources: list[int | float],
+) -> None:  # fmt: skip
+    llm = reply_for({"found": True, "answer": answer, "sources": sources})
+    app.dependency_overrides[get_llm] = lambda: llm
+
+    reply = ask(client, acct, "How much annual leave?", dataset_id=doc_id)["reply"]
+
+    assert reply["content"] == UNGROUNDED
+    assert reply["answer"]["grounded"] is False
+    assert reply["answer"]["sources"]
+    assert not any(source["cited"] for source in reply["answer"]["sources"])
+
+
+def test_document_multisource_citations_retain_page_provenance(
+    app: FastAPI, client: TestClient, acct: Account
+) -> None:
+    pdf = prose_pdf(["Vacation allowance is 24 days.", "Vacation carryover is capped at 5 days."])
+    ds = upload(client, acct, "vacation.pdf", pdf).json()["id"]
+    llm = reply_for({"found": True, "answer": "Vacation is 24 days [1]. Carryover is 5 days [2].",
+                     "sources": [1, 2]})  # fmt: skip
+    app.dependency_overrides[get_llm] = lambda: llm
+
+    reply = ask(client, acct, "Vacation allowance and carryover?", dataset_id=ds)["reply"]
+
+    assert reply["answer"]["grounded"] is True
+    sources = reply["answer"]["sources"]
+    assert len(sources) == 2
+    assert {source["page"] for source in sources} == {1, 2}
+    for source in sources:
+        assert source["cited"]
+        amount = "24 days" if source["page"] == 1 else "5 days"
+        assert amount in source["text"]
+        assert f"{amount} [{source['n']}]" in reply["content"]
+
+
+def test_explicit_follow_up_retrieves_new_topic_before_old_topic(
+    app: FastAPI, client: TestClient, acct: Account
+) -> None:
+    old_topic = "Annual vacation accrual allowance tenure seniority eligibility carryover rollover"
+    pdf = prose_pdf([
+        *(f"{old_topic}. Handbook section {i} covers that topic." for i in range(7)),
+        *(f"Facility notice {i} lists the regular opening hours." for i in range(15)),
+        "Password reset requests go to the help desk.",
+    ])  # fmt: skip
+    ds = upload(client, acct, "handbook.pdf", pdf).json()["id"]
+    llm = FakeLLM([
+        {"found": True, "answer": "The handbook covers annual vacation [1].", "sources": [1]},
+        {"found": True, "answer": "The help desk handles password resets [1].", "sources": [1]},
+    ])  # fmt: skip
+    app.dependency_overrides[get_llm] = lambda: llm
+
+    first = ask(client, acct, old_topic + "?", dataset_id=ds)
+    follow = ask(client, acct, "Password reset?", conversation_id=first["conversation_id"])["reply"]
+
+    cited = [source for source in follow["answer"]["sources"] if source["cited"]]
+    assert len(cited) == 1 and cited[0]["page"] == 23
+    assert "Password reset requests" in cited[0]["text"]
+    assert any(old_topic in message.content for message in llm.plan_calls[1][1:-1])
